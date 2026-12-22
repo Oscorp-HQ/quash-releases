@@ -1,0 +1,13 @@
+Copyright (c) 2026 Quash. All rights reserved.
+
+This software is proprietary and confidential. No licence is granted to use, copy,
+modify or distribute it except under a separate written agreement.
+
+Code under third_party/upstream/ is derived from Apache-2.0 licensed sources and stays
+under the Apache License 2.0; see third_party/upstream/LICENSE and NOTICE.
+
+The same Apache License 2.0 carve-out also covers the following files, ported from the
+same upstream release outside third_party/upstream/: internal/httpparse/ (chunked.go,
+reader.go, upstream.go, upstream_ref_test.go) and internal/egress/connect/connect.go.
+See NOTICE for the attribution text and third_party/upstream/LICENSE for the licence
+text itself.

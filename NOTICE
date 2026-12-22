@@ -1,0 +1,16 @@
+quash-recorder
+
+This product includes software derived from Keploy (https://github.com/keploy/keploy),
+Copyright 2022 Keploy Inc., licensed under the Apache License 2.0.
+
+The derived software is in third_party/upstream/. It was taken from Keploy v3.6.82
+(commit 5185185715c01e586bce79e4a58c576988dc6c32), and the Apache License 2.0 text
+it is distributed under is in third_party/upstream/LICENSE. Each file there that was
+modified for quash-recorder starts with the line held in hack/STAMP.
+
+The files in internal/httpparse/ that start with that line are ported from the same
+release (pkg/agent/proxy/integrations/http) and are distributed under the same licence.
+
+internal/egress/connect/connect.go also starts with that line: it is adapted from
+pkg/agent/proxy/connect.go (handleConnectTunnel) in the same release, and is
+distributed under the same licence.
