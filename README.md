@@ -12,7 +12,7 @@ Linux (amd64, arm64) and macOS on Apple Silicon:
 curl -fsSL https://studio.quashbugs.com/install.sh | bash
 ```
 
-- No `-v` installs the latest release. Pin one with `bash -s -- -v v0.0.2-preview.6`.
+- No `-v` installs the latest release. Pin one with `bash -s -- -v v0.0.2-preview.7`.
 - `-noRoot` installs to `$HOME/.quash/bin`. Leave it out to install to `/usr/local/bin` (uses `sudo`).
 - On an Intel Mac, the script runs the Linux build in a Lima VM and tells you how.
 - The same script is in this repository (`install.sh`), if you would rather fetch it from GitHub.
