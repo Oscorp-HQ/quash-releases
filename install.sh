@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — install the Quash recorder CLIs (quash-recorder + quash-replay) from a release.
+# install.sh — install the Quash recorder CLIs (quash-recorder, quash-replay and qr-fwd) from a release.
 #
 #   curl -fsSL https://studio.quashbugs.com/install.sh | bash
 #   curl -fsSL https://studio.quashbugs.com/install.sh | bash -s -- -v <VERSION> -noRoot
@@ -14,7 +14,10 @@
 #     pointing at Lima's docs or silently installing an unverified,
 #     Rosetta-translated native amd64 binary);
 #   - installs BOTH `quash-recorder` and `quash-replay` (replay ships as its
-#     own binary; a tester needs both on PATH);
+#     own binary; a tester needs both on PATH), and `qr-fwd`, the forwarder
+#     `quash-recorder record -c` runs, next to them. A release older than
+#     qr-fwd has no archive for it in SHA256SUMS: the rest installs, with a
+#     warning;
 #   - downloads each release tarball and SHA256SUMS, and ALWAYS verifies
 #     every tarball's SHA-256 (a mismatch or a missing entry refuses to
 #     install, for EITHER binary);
@@ -197,6 +200,8 @@ fi
 # not a general user-facing CLI tool — the brief's own gate names only
 # quash-recorder/quash-replay as what must land on PATH.
 BINARIES="quash-recorder quash-replay"
+# qr-fwd joins them below when the release has it: `record -c` looks for it next
+# to quash-recorder, then on PATH.
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/quash-install.XXXXXX")"
 cleanup() { rm -rf "$WORK_DIR"; }
@@ -215,6 +220,13 @@ fetch() {
 }
 
 fetch "$SUMS_URL" "$WORK_DIR/SHA256SUMS"
+# Whether this release has qr-fwd is decided by SHA256SUMS alone (the signed
+# file): once listed, a missing or wrong archive is a refusal like any other.
+HAS_QR_FWD=false
+if awk -v a="qr-fwd_${OS}_${ARCH}.tar.gz" '$2 == a || $2 == "*" a { found = 1 } END { exit !found }' "$WORK_DIR/SHA256SUMS"; then
+  HAS_QR_FWD=true
+  BINARIES="$BINARIES qr-fwd"
+fi
 for bin in $BINARIES; do
   asset="${bin}_${OS}_${ARCH}.tar.gz"
   asset_url="${RELEASE_URL}/${asset}"
@@ -329,9 +341,13 @@ if [ "$NO_ROOT" = "true" ] && [ -z "$BIN_DIR_OVERRIDE" ]; then
   esac
 fi
 
-for bin in $BINARIES; do
+for bin in quash-recorder quash-replay; do   # qr-fwd has no version command
   "$TARGET_DIR/$bin" version >&2 || true
 done
+
+if [ "$HAS_QR_FWD" != "true" ]; then
+  echo "install.sh: WARNING: release $VERSION has no qr-fwd, which 'quash-recorder record -c' needs. Install a newer release to record locally." >&2
+fi
 
 }
 
