@@ -18,6 +18,9 @@
 #     `quash-recorder record -c` runs, next to them. A release older than
 #     qr-fwd has no archive for it in SHA256SUMS: the rest installs, with a
 #     warning;
+#   - installs `quash-cluster-agent` too when the release has it: it is what
+#     `quash-recorder agent install --platform vm` runs, from beside
+#     quash-recorder;
 #   - downloads each release tarball and SHA256SUMS, and ALWAYS verifies
 #     every tarball's SHA-256 (a mismatch or a missing entry refuses to
 #     install, for EITHER binary);
@@ -27,6 +30,12 @@
 #   - installs to /usr/local/bin (sudo), or $HOME/.quash/bin with -noRoot.
 #
 # Env vars (testing/override only — a normal user never needs these):
+#   QUASH_INSTALL_DIR             default unset. Install into this directory, without sudo (same as -b;
+#                                 `quash-recorder update` sets it to where the running binary is)
+#   QUASH_INSTALL_CONNECT_TIMEOUT default 15, seconds to connect, for each download
+#   QUASH_INSTALL_MAX_TIME        default 300, seconds for each download attempt (3 retries)
+#   QUASH_INSTALL_SPEED_TIME      default 30: an attempt slower than 1 KiB/s for this many seconds is
+#                                 given up and retried, so a stalled download does not wait out MAX_TIME
 #   QUASH_INSTALL_REPO            default "Oscorp-HQ/quash-releases"
 #   QUASH_INSTALL_BASE_URL        default "https://github.com/$QUASH_INSTALL_REPO/releases/download"
 #                                 layout: <base>/<version>/<asset> and <base>/<version>/SHA256SUMS; with no -v the
@@ -64,7 +73,7 @@ COSIGN_IDENTITY_REGEXP="${QUASH_COSIGN_IDENTITY_REGEXP:-^https://github\\.com/Os
 
 VERSION=""
 NO_ROOT=false
-BIN_DIR_OVERRIDE=""
+BIN_DIR_OVERRIDE="${QUASH_INSTALL_DIR:-}"   # -b wins over it
 
 usage() {
   cat <<'USAGE'
@@ -72,7 +81,7 @@ usage: install.sh [-v VERSION] [-noRoot] [-b DIR]
 
   -v VERSION   release version tag to install (default: the latest release, e.g. v0.1.0-preview.1)
   -noRoot      install to $HOME/.quash/bin instead of /usr/local/bin (no sudo)
-  -b DIR       install to this exact directory instead (testing/advanced use)
+  -b DIR       install to this exact directory instead (or set QUASH_INSTALL_DIR)
   -h, --help   print this message
 USAGE
 }
@@ -139,12 +148,14 @@ install_darwin_intel_via_lima() {
   limactl shell "$instance" -- env \
     QUASH_INSTALL_BASE_URL="$BASE_URL" QUASH_INSTALL_REPO="$REPO" QUASH_INSTALL_SELF_URL="$self_url" \
     QUASH_LIMA_INNER_VERSION="$INNER_VERSION" QUASH_LIMA_INNER_NOROOT="$INNER_NOROOT" \
+    QUASH_INSTALL_CONNECT_TIMEOUT="${QUASH_INSTALL_CONNECT_TIMEOUT:-}" QUASH_INSTALL_MAX_TIME="${QUASH_INSTALL_MAX_TIME:-}" QUASH_INSTALL_SPEED_TIME="${QUASH_INSTALL_SPEED_TIME:-}" \
     bash -c '
       set -euo pipefail
       tmp="$(mktemp)"
       case "$QUASH_INSTALL_SELF_URL" in
         file://*) cp "${QUASH_INSTALL_SELF_URL#file://}" "$tmp" ;;
-        *) curl -fsSL --proto "=https" --tlsv1.2 "$QUASH_INSTALL_SELF_URL" -o "$tmp" ;;
+        *) curl -fsSL --proto "=https" --tlsv1.2 --connect-timeout "${QUASH_INSTALL_CONNECT_TIMEOUT:-15}" --max-time "${QUASH_INSTALL_MAX_TIME:-300}" --speed-limit 1024 --speed-time "${QUASH_INSTALL_SPEED_TIME:-30}" --retry 3 --retry-delay 2 --retry-connrefused "$QUASH_INSTALL_SELF_URL" -o "$tmp" ||
+             { echo "install.sh: could not download $QUASH_INSTALL_SELF_URL — re-run the same command to retry" >&2; exit 1; } ;;
       esac
       bash "$tmp" ${QUASH_LIMA_INNER_VERSION:+-v "$QUASH_LIMA_INNER_VERSION"} ${QUASH_LIMA_INNER_NOROOT:+-noRoot}
     '
@@ -200,8 +211,9 @@ fi
 # not a general user-facing CLI tool — the brief's own gate names only
 # quash-recorder/quash-replay as what must land on PATH.
 BINARIES="quash-recorder quash-replay"
-# qr-fwd joins them below when the release has it: `record -c` looks for it next
-# to quash-recorder, then on PATH.
+# qr-fwd and quash-cluster-agent join them below when the release has them:
+# `record -c` looks for qr-fwd next to quash-recorder, then on PATH, and
+# `agent install --platform vm` for the agent next to quash-recorder.
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/quash-install.XXXXXX")"
 cleanup() { rm -rf "$WORK_DIR"; }
@@ -215,17 +227,26 @@ fetch() {
     file://*)
       cp "${1#file://}" "$2" ;;
     *)
-      curl -fsSL --proto "=https" --tlsv1.2 -o "$2" "$1" ;;
-  esac
+      curl -fsSL --proto "=https" --tlsv1.2 --connect-timeout "${QUASH_INSTALL_CONNECT_TIMEOUT:-15}" --max-time "${QUASH_INSTALL_MAX_TIME:-300}" --speed-limit 1024 --speed-time "${QUASH_INSTALL_SPEED_TIME:-30}" --retry 3 --retry-delay 2 --retry-connrefused -o "$2" "$1" ;;
+  esac || {
+    echo "install.sh: could not download $1 — re-run the same command to retry" >&2
+    return 1
+  }
 }
 
 fetch "$SUMS_URL" "$WORK_DIR/SHA256SUMS"
-# Whether this release has qr-fwd is decided by SHA256SUMS alone (the signed
-# file): once listed, a missing or wrong archive is a refusal like any other.
+# Whether this release has an optional binary is decided by SHA256SUMS alone (the
+# signed file): once listed, a missing or wrong archive is a refusal like any other.
+listed() {
+  awk -v a="$1_${OS}_${ARCH}.tar.gz" '$2 == a || $2 == "*" a { found = 1 } END { exit !found }' "$WORK_DIR/SHA256SUMS"
+}
 HAS_QR_FWD=false
-if awk -v a="qr-fwd_${OS}_${ARCH}.tar.gz" '$2 == a || $2 == "*" a { found = 1 } END { exit !found }' "$WORK_DIR/SHA256SUMS"; then
+if listed qr-fwd; then
   HAS_QR_FWD=true
   BINARIES="$BINARIES qr-fwd"
+fi
+if listed quash-cluster-agent; then
+  BINARIES="$BINARIES quash-cluster-agent"
 fi
 for bin in $BINARIES; do
   asset="${bin}_${OS}_${ARCH}.tar.gz"
